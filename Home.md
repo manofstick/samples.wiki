@@ -233,3 +233,260 @@ destroy(SearchContext* sc)
 	return nullptr;
 }
 ```
+
+
+
+points 2
+```
+#include "../../point_search.h"
+#include <iterator>
+#include <vector>
+#include <algorithm>
+#include <tuple>
+#include <memory>
+#include <unordered_set>
+#include "ppl.h"
+
+using namespace std;
+using concurrency::parallel_sort;
+
+struct Coordinate {
+	Coordinate() {}
+	Coordinate(float x, float y) { this->x = x; this->y = y; }
+	float x;
+	float y;
+};
+
+typedef std::vector<Coordinate> Coordinates;
+typedef std::vector<int8_t>		Ids;
+typedef std::vector<int32_t>	Ranks;
+
+typedef std::vector<Point>   Points;
+typedef std::unique_ptr<Points> PointsPtr;
+
+auto sortByRank = [](const Point& a, const Point& b) { return a.rank < b.rank; };
+auto sortByX    = [](const Point& a, const Point& b) { return a.x    < b.x;    };
+auto sortByY    = [](const Point& a, const Point& b) { return a.y    < b.y;    };
+
+struct OrderedPoints {
+private:
+	Points _by_rank;
+	Points _by_x;
+	Points _by_y;
+
+public:
+	OrderedPoints(Points& points, bool sortedByRank)
+	{
+		_by_rank.swap(points);
+		_by_x = _by_rank;
+		_by_y = _by_rank;
+
+		if (!sortedByRank)
+			parallel_sort(_by_rank.begin(), _by_rank.end(), sortByRank);
+		parallel_sort(_by_x.begin(), _by_x.end(), sortByX);
+		parallel_sort(_by_y.begin(), _by_y.end(), sortByY);
+	}
+
+	const Points& ByRank() 	{ return _by_rank; }
+	const Points& ByX()		{ return _by_x; }
+	const Points& ByY()		{ return _by_y;	}
+};
+
+typedef std::list<std::function<void()>> VoidFunctions;
+
+typedef std::shared_ptr<OrderedPoints> OrderedPointsSPtr;
+
+struct Surface;
+typedef unique_ptr<Surface> SurfacePtr;
+
+struct Surface
+{
+	Surface(OrderedPointsSPtr lazyPoints, bool isVertical, VoidFunctions& creators)
+	{
+		const auto& byRank = lazyPoints->ByRank();
+
+		auto pointCount = byRank.size();
+		if (pointCount == 0)
+			return;
+
+		_rankings = Ranks(byRank.size());
+		for (int i = 0; i < _rankings.size(); ++i)
+		{
+			_rankings[i] = byRank[i].rank;
+		}
+
+		_area = Rect();
+		_area.lx = lazyPoints->ByX().front().x;
+		_area.hx = lazyPoints->ByX().back().x;
+		_area.ly = lazyPoints->ByY().front().y;
+		_area.hy = lazyPoints->ByY().back().y;
+
+		auto midPoint = pointCount / 2;
+		if (midPoint < 1000) // TODO: Make a constant or remove or something
+			return;
+
+		if (!isVertical)
+		{
+			auto addLeft = [&, lazyPoints, midPoint](){
+				auto count = midPoint;
+				auto points = Points(count);
+				auto byX = lazyPoints->ByX();
+				for (auto i = 0; i < count; ++i)
+					points[i] = byX[i];
+
+				_left = SurfacePtr(new Surface(OrderedPointsSPtr(new OrderedPoints(points, false)), false, creators));
+			};
+			creators.push_back(addLeft);
+
+			auto addRight = [&, lazyPoints, pointCount, midPoint](){
+				auto count = pointCount - midPoint;
+				auto points = Points(count);
+				auto byX = lazyPoints->ByX();
+				for (auto i = 0; i < count; ++i)
+					points[i] = byX[midPoint+i];
+
+				_right = SurfacePtr(new Surface(OrderedPointsSPtr(new OrderedPoints(points, false)), false, creators));
+			};
+			creators.push_back(addRight);
+		}
+
+		auto addBottom = [&, lazyPoints, midPoint](){
+			auto count = midPoint;
+			auto points = Points(count);
+			auto byY = lazyPoints->ByY();
+			for (auto i = 0; i < count; ++i)
+				points[i] = byY[i];
+
+			_bottom = SurfacePtr(new Surface(OrderedPointsSPtr(new OrderedPoints(points, false)), true, creators));
+		};
+		creators.push_back(addBottom);
+
+		auto addTop = [&, lazyPoints, pointCount, midPoint](){
+			auto count = pointCount - midPoint;
+			auto points = Points(count);
+			auto byY = lazyPoints->ByY();
+			for (auto i = 0; i < count; ++i)
+				points[i] = byY[midPoint + i];
+
+			_top = SurfacePtr(new Surface(OrderedPointsSPtr(new OrderedPoints(points, false)), true, creators));
+		};
+		creators.push_back(addTop);
+	}
+
+	SurfacePtr _left;
+	SurfacePtr _right;
+	SurfacePtr _top;
+	SurfacePtr _bottom;
+
+	Rect _area;
+	Ranks _rankings;
+};
+
+struct SearchContext
+{
+	int32_t _points_count;
+	Coordinates _coordinates;
+	Ids _ids;
+
+	SurfacePtr _topLevel;
+
+	void make(SurfacePtr& surface, Points& points, bool isVertical, VoidFunctions& creators)
+	{
+		parallel_sort(begin(points), end(points), sortByRank);
+	}
+
+	SearchContext(const Point* points_begin, const Point* points_end)
+		: _points_count(0)
+	{
+		auto rankedAll = Points(points_begin, points_end);
+		parallel_sort(begin(rankedAll), end(rankedAll), sortByRank);
+
+		auto points_count = rankedAll.size();
+		if (points_count > std::numeric_limits<int32_t>::max())
+			return;
+
+		_points_count = (int)points_count;
+		auto coordinates = Coordinates(_points_count);
+		auto ids = Ids(_points_count);
+		for (Points::size_type i = 0; i < _points_count; ++i)
+		{
+			auto& pt = rankedAll[i];
+			if (pt.rank != i) // !! NB. We rely on the rank being just an index !! Another rank table could be put in at the cost of memory.
+				return;
+			coordinates[i] = Coordinate(pt.x, pt.y);
+			ids[i] = pt.id;
+		}
+		_coordinates.swap(coordinates);
+		_ids.swap(ids);
+
+		auto topLevelPoints = OrderedPointsSPtr(new OrderedPoints(rankedAll, true));
+		auto creators = VoidFunctions();
+
+		_topLevel = SurfacePtr(new Surface(topLevelPoints, false, creators));
+
+		for (auto i = 0; !creators.empty() && i < 60/*based on memory*/; ++i)
+		{
+			auto add_a_surface = creators.front();
+			creators.pop_front();
+			add_a_surface();
+		}
+	}
+
+	void create_point(Point* pt, int rank)
+	{
+		pt->id   = _ids[rank];
+		pt->rank = rank;
+		pt->x    = _coordinates[rank].x;
+		pt->y    = _coordinates[rank].y;
+	}
+
+	int32_t search(const SurfacePtr& surface, const Rect& rect, const int32_t count, Point* out_points)
+	{
+		if (surface->_left   && rect.hx < surface->_left  -> _area.hx) return search(surface->_left,   rect, count, out_points);
+		if (surface->_right  && rect.lx > surface->_right -> _area.lx) return search(surface->_right,  rect, count, out_points);
+		if (surface->_bottom && rect.hy < surface->_bottom-> _area.hy) return search(surface->_bottom, rect, count, out_points);
+		if (surface->_top    && rect.ly > surface->_top   -> _area.ly) return search(surface->_top,    rect, count, out_points);
+
+		using namespace std;
+		int32_t result_count = 0;
+		for (auto r : surface->_rankings) {
+			auto const & pt = _coordinates[r];
+			if (rect.ly <= pt.y && rect.hy >= pt.y && rect.lx <= pt.x && rect.hx >= pt.x)
+			{
+				create_point(out_points++, r);
+				if (++result_count == count)
+					break;
+			}
+		}
+		return result_count;
+	}
+
+	int32_t search(const Rect& rect, const int32_t count, Point* out_points)
+	{
+		return search(_topLevel, rect, count, out_points);
+	}
+};
+
+extern "C" __declspec(dllexport)
+SearchContext* __stdcall
+create(const Point* points_begin, const Point* points_end)
+{
+	return new SearchContext(points_begin, points_end);
+}
+
+extern "C" __declspec(dllexport)
+int32_t __stdcall
+search(SearchContext* sc, const Rect rect, const int32_t count, Point* out_points)
+{
+	return sc->search(rect, count, out_points);
+}
+
+extern "C" __declspec(dllexport)
+SearchContext* __stdcall
+destroy(SearchContext* sc)
+{
+
+	delete sc;
+	return nullptr;
+}
+```
