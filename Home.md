@@ -875,3 +875,617 @@ extern "C" __declspec(dllexport) SearchContext* __stdcall destroy(SearchContext*
 	return nullptr;
 }
 ```
+
+pretty good
+
+```
+#include "../../point_search.h"
+
+#include <vector>
+#include <functional>
+#include <chrono>
+#include "ppl.h"
+#include "ppltasks.h"
+
+#include "bitset.h"
+
+using namespace std;
+
+struct Coordinate {
+	Coordinate() : x(0), y(0) {}
+	Coordinate(float x, float y) : x(x), y(y) { }
+	float x;
+	float y;
+};
+
+const int MinimumSizeToUseMappingSort = 10000;
+
+typedef std::vector<Coordinate> Coordinates;
+typedef std::vector<int8_t>		Ids;
+typedef std::vector<int32_t>	Ranks;
+
+struct Mappings
+{
+	Mappings(const Mappings& that) = delete;
+
+	Mappings(int point_count, const Coordinates& coordinates, const Ids& ids)
+		: points_count(point_count)
+		, coordinates(coordinates)
+		, ids(ids)
+		, x_sorted_rank_idxes(point_count)
+		, y_sorted_rank_idxes(point_count)
+		, rank_idx_to_x_sorted_idxes(point_count)
+		, rank_idx_to_y_sorted_idxes(point_count)
+	{}
+
+	int points_count;
+	const Coordinates& coordinates;
+	const Ids& ids;
+	vector<int32_t> x_sorted_rank_idxes;
+	vector<int32_t> y_sorted_rank_idxes;
+	vector<int32_t> rank_idx_to_x_sorted_idxes;
+	vector<int32_t> rank_idx_to_y_sorted_idxes;
+};
+
+inline bool PointInRect(const Rect& rect, const Coordinate& pt)
+{
+	return (pt.y >= rect.ly && pt.y <= rect.hy && pt.x >= rect.lx && pt.x <= rect.hx);
+}
+
+static void SortByRank(int total_points_count, Ranks& rankCollection)
+{
+	BitSet ws(total_points_count);
+	for (auto it : rankCollection)
+		ws.set(it);
+
+	int idx = 0;
+	for (auto it = ws.get_values_iterator(); !it.at_end(); ++it)
+		rankCollection[idx++] = *it;
+}
+
+static void SortByCoordinate(int point_count, Ranks& rankCollection, const vector<int32_t>& rank_idx_to_coord_sorted_idxes, const vector<int32_t>& coord_sorted_rank_idxes)
+{
+	BitSet ws(point_count);
+	for (auto it : rankCollection)
+		ws.set(rank_idx_to_coord_sorted_idxes[it]);
+
+	int idx = 0;
+	for (auto it = ws.get_values_iterator(); !it.at_end(); ++it)
+		rankCollection[idx++] = coord_sorted_rank_idxes[*it];
+}
+
+struct Surface;
+typedef shared_ptr<Surface> SurfacePtr;
+SurfacePtr surface_factory(const Mappings&, Ranks&, int depth);
+
+struct PointIterator;
+
+struct PointIterator
+{
+	virtual int32_t iterate() = 0;
+};
+
+struct NullIterator
+	: PointIterator
+{
+	int32_t iterate() { return -1; }
+};
+
+NullIterator null_iterator;
+
+struct AllIterator
+	: PointIterator
+{
+	const Ranks& points;
+
+	Ranks::const_iterator it;
+
+	AllIterator(const Ranks& points)
+		: points(points)
+	{}
+
+	void reset()
+	{
+		this->it = points.begin();
+	}
+
+	int32_t iterate()
+	{
+		if (it == points.end())
+			return -1;
+		auto result = *it;
+		++it;
+		return result;
+	}
+};
+
+struct SimpleIterator
+	: PointIterator
+{
+	const Coordinates& coordinates;
+	const Ranks& points;
+	const int points_count;
+
+	Rect rect;
+	Ranks::const_iterator it;
+
+	SimpleIterator(const Coordinates& coordinates, const Ranks& points)
+		: points(points)
+		, points_count((int)points.size())
+		, coordinates(coordinates)
+	{}
+
+	/*
+	void reset(const Rect& rect)
+	{
+		this->rect = rect;
+		this->it = points.begin();
+		while (it != points.end() && !PointInRect(rect, coordinates[*it])) { ++it; }
+	}
+	*/
+	//void reset(const Rect& r)
+	//{
+	//	this->rect = r;
+
+	//	const Rect rect = r;
+
+	//	auto i = 0;
+	//	auto count = points.size();
+
+	//	auto rect_ly = _mm_set_ps(rect.ly, rect.ly, rect.ly, rect.ly);
+	//	auto rect_hy = _mm_set_ps(rect.hy, rect.hy, rect.hy, rect.hy);
+	//	auto rect_lx = _mm_set_ps(rect.lx, rect.lx, rect.lx, rect.lx);
+	//	auto rect_hx = _mm_set_ps(rect.hx, rect.hx, rect.hx, rect.hx);
+
+	//	for (; i < count - 4; i += 4)
+	//	{
+	//		auto& pt0 = coordinates[points[i + 0]];
+	//		auto& pt1 = coordinates[points[i + 1]];
+	//		auto& pt2 = coordinates[points[i + 2]];
+	//		auto& pt3 = coordinates[points[i + 3]];
+
+	//		auto pt_x = _mm_set_ps(pt0.x, pt1.x, pt2.x, pt3.x);
+	//		auto pt_y = _mm_set_ps(pt0.y, pt1.y, pt2.y, pt3.y);
+
+	//		auto rect_ly_check = _mm_cmpge_ps(pt_y, rect_ly);
+	//		auto signs = _mm_movemask_ps(rect_ly_check);
+	//		if (signs == 0)
+	//			continue;
+
+	//		auto rect_hy_check = _mm_cmple_ps(pt_y, rect_hy);
+	//		signs &= _mm_movemask_ps(rect_hy_check);
+	//		if (signs == 0)
+	//			continue;
+
+	//		auto rect_lx_check = _mm_cmpge_ps(pt_x, rect_lx);
+	//		signs &= _mm_movemask_ps(rect_lx_check);
+	//		if (signs == 0)
+	//			continue;
+
+	//		auto rect_hx_check = _mm_cmple_ps(pt_x, rect_hx);
+	//		signs &= _mm_movemask_ps(rect_hx_check);
+	//		if (signs == 0)
+	//			continue;
+
+	//		break;
+	//	}
+	//	for (; i < count; ++i)
+	//	{
+	//		auto& pt = coordinates[points[i]];
+
+	//		if ((pt.y >= rect.ly && pt.y <= rect.hy && pt.x >= rect.lx && pt.x <= rect.hx))
+	//			break;
+	//	}
+
+	//	this->it = points.begin() + i;
+	//}
+	void reset(const Rect& r)
+	{
+		this->rect = r;
+
+		const Rect rect = r;
+
+		auto i = 0;
+		auto count = points.size();
+
+		for (; i < count; ++i)
+		{
+			auto& pt = coordinates[points[i]];
+
+			if ((pt.y >= rect.ly && pt.y <= rect.hy && pt.x >= rect.lx && pt.x <= rect.hx))
+				break;
+		}
+
+		this->it = points.begin() + i;
+	}
+
+	int32_t iterate()
+	{
+		if (it == points.end())
+			return -1;
+
+		auto result = *it;
+		do { ++it; } while (it != points.end() && !PointInRect(rect, coordinates[*it]));
+
+		return result;
+	}
+};
+
+struct CompositeIterator
+	: PointIterator
+{
+	PointIterator* a;
+	PointIterator* b;
+
+	int32_t aValue;
+	int32_t bValue;
+
+	void reset(PointIterator* a, PointIterator* b)
+	{
+		this->a = a;
+		this->b = b;
+
+		aValue = a->iterate();
+		bValue = b->iterate();
+	}
+
+	int32_t iterate()
+	{
+		if (aValue >= 0 && ((bValue < 0) || aValue < bValue))
+		{
+			auto result = aValue;
+			aValue = a->iterate();
+			return result;
+		}
+		if (bValue >= 0)
+		{
+			auto result = bValue;
+			bValue = b->iterate();
+			return result;
+		}
+		return -1;
+	}
+};
+
+struct Surface
+{
+	const int depth;
+	Rect area;
+
+	Surface(int depth)
+		: depth(depth)
+	{}
+
+	virtual PointIterator* get_iterator(const Rect& rect) = 0;
+};
+
+
+struct SimpleSurface
+	: Surface
+{
+	Ranks points;
+
+	AllIterator all_points_iterator;
+	SimpleIterator simple_iterator;
+
+	SimpleSurface(const Mappings& mappings, Ranks& points, int depth)
+		: Surface(depth)
+		, all_points_iterator(this->points)
+		, simple_iterator(mappings.coordinates, this->points)
+	{
+		if (points.size() > MinimumSizeToUseMappingSort)
+			SortByRank(mappings.points_count, points);
+		else
+			concurrency::parallel_sort(points.begin(), points.end(), [](int32_t a, int32_t b){ return a < b; });
+
+		area.lx = numeric_limits<float>::max();
+		area.hx = -numeric_limits<float>::max();
+		area.ly = numeric_limits<float>::max();
+		area.hy = -numeric_limits<float>::max();
+		for (auto const r : points)
+		{
+			const auto& pt = mappings.coordinates[r];
+			area.lx = min(area.lx, pt.x);
+			area.hx = max(area.hx, pt.x);
+			area.ly = min(area.ly, pt.y);
+			area.hy = max(area.hy, pt.y);
+		}
+
+		points.shrink_to_fit();
+		this->points.swap(points);
+	}
+
+	PointIterator* get_iterator(const Rect& rect)
+	{
+		if (rect.lx > area.hx || rect.hx < area.lx || rect.ly > area.hy || rect.hy < area.ly)
+			return &(null_iterator);
+
+		if (rect.lx <= area.lx && rect.hx >= area.hx && rect.ly <= area.ly && rect.hy >= area.hy)
+		{
+			all_points_iterator.reset();
+			return &(all_points_iterator);
+		}
+
+		simple_iterator.reset(rect);
+		return &(simple_iterator);
+	}
+};
+
+struct CompositeSurface
+	: Surface
+{
+	SurfacePtr lower;
+	SurfacePtr upper;
+	Ranks rank_sorted_points;
+
+	AllIterator all_iterator;
+	SimpleIterator simple_iterator;
+	CompositeIterator composite_iterator;
+
+	CompositeSurface(const Mappings& mappings, const Ranks& points, int depth)
+		: Surface(depth)
+		, rank_sorted_points(points)
+		, simple_iterator(mappings.coordinates, rank_sorted_points)
+		, all_iterator(rank_sorted_points)
+	{
+		if (rank_sorted_points.size() > MinimumSizeToUseMappingSort)
+			SortByRank(mappings.points_count, rank_sorted_points);
+		else
+			sort(rank_sorted_points.begin(), rank_sorted_points.end(), [](int32_t a, int32_t b){ return a < b; });
+	}
+
+	void split(const Mappings& mappings, Ranks& points, int midPoint)
+	{
+		if (midPoint == 0)
+		{
+			lower = SurfacePtr(new SimpleSurface(mappings, points, depth + 1));
+			upper = SurfacePtr(new SimpleSurface(mappings, Ranks(), depth + 1));
+			return;
+		}
+
+		auto upper_points = Ranks(points.size() - midPoint);
+		copy(points.begin() + midPoint, points.end(), upper_points.begin());
+
+		auto lower_points = Ranks();
+		points.resize(midPoint);
+		points.shrink_to_fit();
+		points.swap(lower_points);
+
+		auto make_lower = [&](){return surface_factory(mappings, lower_points, depth + 1); };
+		auto make_upper = [&](){return surface_factory(mappings, upper_points, depth + 1); };
+
+		if (depth < 2)
+		{
+			auto task_lower = concurrency::create_task(make_lower);
+			auto task_upper = concurrency::create_task(make_upper);
+
+			lower = task_lower.get();
+			upper = task_upper.get();
+		}
+		else
+		{
+			lower = make_lower();
+			upper = make_upper();
+		}
+	}
+
+	virtual PointIterator* get_iterator_directional(const Rect& rect) = 0;
+
+	PointIterator* get_iterator(const Rect& rect)
+	{
+		if (rect.lx > area.hx || rect.hx < area.lx || rect.ly > area.hy || rect.hy < area.ly)
+			return &(null_iterator);
+
+		if (rect.lx <= area.lx && rect.hx >= area.hx && rect.ly <= area.ly && rect.hy >= area.hy)
+		{
+			all_iterator.reset();
+			return &(all_iterator);
+		}
+
+		auto common_area = (min(rect.hx, area.hx) - max(rect.lx, area.lx)) * ((min(rect.hy, area.hy) - max(rect.ly, area.ly)));
+		auto area_area = (area.hx - area.lx) * (area.hy - area.ly);
+		if (common_area / area_area > 0.25)
+		{
+			simple_iterator.reset(rect);
+			return &(simple_iterator);
+		}
+
+		auto directional_iterator = get_iterator_directional(rect);
+		if (directional_iterator)
+			return directional_iterator;
+
+		auto lower_iterator = lower->get_iterator(rect);
+		auto upper_iterator = upper->get_iterator(rect);
+		if (lower_iterator == &(null_iterator))
+			return upper_iterator;
+		if (upper_iterator == &(null_iterator))
+			return lower_iterator;
+		composite_iterator.reset(lower_iterator, upper_iterator);
+		return &(composite_iterator);
+	}
+};
+
+struct CompositeSurfaceX
+	: CompositeSurface
+{
+	CompositeSurfaceX(const Mappings& mappings, Ranks& points, int depth)
+		: CompositeSurface(mappings, points, depth)
+	{
+		if (points.size() > MinimumSizeToUseMappingSort)
+			SortByCoordinate(mappings.points_count, points, mappings.rank_idx_to_x_sorted_idxes, mappings.x_sorted_rank_idxes);
+		else
+			sort(points.begin(), points.end(), [&mappings](int32_t a, const int32_t b){ return mappings.coordinates[a].x < mappings.coordinates[b].x; });
+
+		area.lx = mappings.coordinates[points.front()].x;
+		area.hx = mappings.coordinates[points.back()].x;
+
+		area.ly = numeric_limits<float>::max();
+		area.hy = -numeric_limits<float>::max();
+		for (auto const r : points)
+		{
+			const auto& pt = mappings.coordinates[r];
+			area.ly = min(area.ly, pt.y);
+			area.hy = max(area.hy, pt.y);
+		}
+
+		auto midPoint = (int)points.size() / 2;
+		while (midPoint > 0 && mappings.coordinates[points[midPoint]].x == mappings.coordinates[points[midPoint + 1]].x)
+			midPoint--;
+
+		split(mappings, points, midPoint);
+	}
+
+	PointIterator* get_iterator_directional(const Rect& rect)
+	{
+		if (rect.lx > lower->area.hx)
+			return upper->get_iterator(rect);
+
+		if (rect.hx < upper->area.lx)
+			return lower->get_iterator(rect);
+
+		return nullptr;
+	}
+};
+
+struct CompositeSurfaceY
+	: CompositeSurface
+{
+	CompositeSurfaceY(const Mappings& mappings, Ranks& points, int depth)
+		: CompositeSurface(mappings, points, depth)
+	{
+		if (points.size() > MinimumSizeToUseMappingSort)
+			SortByCoordinate(mappings.points_count, points, mappings.rank_idx_to_y_sorted_idxes, mappings.y_sorted_rank_idxes);
+		else
+			sort(points.begin(), points.end(), [&mappings](int32_t a, const int32_t b){ return mappings.coordinates[a].y < mappings.coordinates[b].y; });
+
+		area.ly = mappings.coordinates[points.front()].y;
+		area.hy = mappings.coordinates[points.back()].y;
+
+		area.lx = numeric_limits<float>::max();
+		area.hx = -numeric_limits<float>::max();
+		for (auto const r : points)
+		{
+			auto pt = mappings.coordinates[r];
+			area.lx = min(area.lx, pt.x);
+			area.hx = max(area.hx, pt.x);
+		}
+
+		auto midPoint = (int)points.size() / 2;
+		while (midPoint > 0 && mappings.coordinates[points[midPoint]].y == mappings.coordinates[points[midPoint + 1]].y)
+			midPoint--;
+
+		split(mappings, points, midPoint);
+	}
+
+	PointIterator* get_iterator_directional(const Rect& rect)
+	{
+		if (rect.ly > lower->area.hy)
+			return upper->get_iterator(rect);
+
+		if (rect.hy < upper->area.ly)
+			return lower->get_iterator(rect);
+
+		return nullptr;
+	}
+};
+
+
+SurfacePtr surface_factory(const Mappings& mappings, Ranks& points, int depth)
+{
+	if (points.size() < 50)
+		return SurfacePtr(new SimpleSurface(mappings, points, depth));
+
+	if (depth % 2 == 0)
+		return SurfacePtr(new CompositeSurfaceX(mappings, points, depth));
+
+	return SurfacePtr(new CompositeSurfaceY(mappings, points, depth));
+}
+
+struct SearchContext
+{
+	SurfacePtr top;
+	Coordinates coordinates;
+	Ids ids;
+
+	SearchContext(const Point* points_begin, const Point* points_end)
+	{
+		auto start_time = chrono::system_clock::now();
+
+		auto objects = points_end - points_begin;
+		if (objects > std::numeric_limits<int32_t>::max())
+			return;
+
+		auto points_count = (int32_t)objects;
+		coordinates.resize(points_count);
+		ids.resize(points_count);
+
+		auto ranks = Ranks(points_count, -1);
+		auto points = vector<Point>(points_count);
+		for (auto it = points_begin; it != points_end; ++it)
+		{
+			auto idx = it->rank;
+			if (idx < 0 || idx >= points_count || ranks[idx] != -1)
+				return;
+			coordinates[idx] = Coordinate(it->x, it->y);
+			ids[idx] = it->id;
+			ranks[idx] = idx;
+			points[idx] = *it;
+		}
+		Mappings mappings(points_count, coordinates, ids);
+
+		concurrency::parallel_sort(points.begin(), points.end(), [](const Point& a, const Point& b) { return a.x < b.x; });
+		for (auto i = 0; i < points_count; ++i)
+		{
+			mappings.x_sorted_rank_idxes[i] = points[i].rank;
+			mappings.rank_idx_to_x_sorted_idxes[points[i].rank] = i;
+		}
+
+		concurrency::parallel_sort(points.begin(), points.end(), [](const Point& a, const Point& b) { return a.y < b.y; });
+		for (auto i = 0; i < points_count; ++i)
+		{
+			mappings.y_sorted_rank_idxes[i] = points[i].rank;
+			mappings.rank_idx_to_y_sorted_idxes[points[i].rank] = i;
+		}
+
+		top = surface_factory(mappings, ranks, 0);
+	}
+
+	void create_pt(int32_t r, Point* pt) const
+	{
+		pt->id = ids[r];
+		pt->rank = r;
+		pt->x = coordinates[r].x;
+		pt->y = coordinates[r].y;
+	}
+
+	int32_t search(const Rect& rect, const int32_t count, Point* out_points) const
+	{
+		auto found_count = 0;
+		auto iterator = top->get_iterator(rect);
+
+		for (auto p = iterator->iterate(); p != -1; p = iterator->iterate())
+		{
+			create_pt(p, out_points++);
+			if (++found_count == count)
+				break;
+		}
+		return found_count;
+	}
+};
+
+extern "C" __declspec(dllexport) SearchContext* __stdcall create(const Point* points_begin, const Point* points_end)
+{
+	return new SearchContext(points_begin, points_end);
+}
+
+extern "C" __declspec(dllexport) int32_t __stdcall search(SearchContext* sc, const Rect rect, const int32_t count, Point* out_points)
+{
+	return sc->search(rect, count, out_points);
+}
+
+extern "C" __declspec(dllexport) SearchContext* __stdcall destroy(SearchContext* sc)
+{
+	delete sc;
+	return nullptr;
+}
+```
