@@ -1489,3 +1489,794 @@ extern "C" __declspec(dllexport) SearchContext* __stdcall destroy(SearchContext*
 	return nullptr;
 }
 ```
+
+sse2
+```
+class GetNextIdxSplit
+{
+	static int get_next_idx_lxhxlyhy(const Ranks& points, const SplitCoordinates& splitCoordinates, Rect rect, int idx)
+	{
+		auto count = (int)points.size();
+
+		Rect r = rect;
+		auto i = idx;
+
+		for (; i < count && (i & 3); ++i)
+		{
+			auto y = splitCoordinates.ys[i];
+			if (y >= r.ly && y <= r.hy)
+			{
+				auto x = splitCoordinates.xs[i];
+				if (x >= r.lx && x <= r.hx)
+					return i;
+			}
+		}
+
+		auto ys_ptr = &splitCoordinates.ys[0];
+		auto xs_ptr = &splitCoordinates.xs[0];
+		auto rly = _mm_set1_ps(r.ly);
+		auto rhy = _mm_set1_ps(r.hy);
+		auto rlx = _mm_set1_ps(r.lx);
+		auto rhx = _mm_set1_ps(r.hx);
+		for (; i < count - 4; i += 4)
+		{
+			auto ys = _mm_load_ps(ys_ptr + i);
+			auto rly_check = _mm_cmpge_ps(ys, rly);
+			auto rhy_check = _mm_cmple_ps(ys, rhy);
+			auto mm_ys = _mm_movemask_ps(rly_check) & _mm_movemask_ps(rhy_check);
+			if (!mm_ys)
+				continue;
+
+			auto xs = _mm_load_ps(xs_ptr + i);
+			auto rlx_check = _mm_cmpge_ps(xs, rlx);
+			auto rhx_check = _mm_cmple_ps(xs, rhx);
+			auto mm_xs = _mm_movemask_ps(rlx_check) & _mm_movemask_ps(rhx_check);
+			if (mm_ys & mm_xs)
+				break;
+		}
+
+		for (; i < count; ++i)
+		{
+			auto y = splitCoordinates.ys[i];
+			if (y >= r.ly && y <= r.hy)
+			{
+				auto x = splitCoordinates.xs[i];
+				if (x >= r.lx && x <= r.hx)
+					return i;
+			}
+		}
+
+		return count;
+	}
+
+	// done
+	static int get_next_idx_lxhxly(const Ranks& points, const SplitCoordinates& splitCoordinates, Rect rect, int idx)
+	{
+		auto count = (int)points.size();
+
+		Rect r = rect;
+		auto i = idx;
+
+		for (; i < count && (i & 3); ++i)
+		{
+			auto x = splitCoordinates.xs[i];
+			if (x >= r.lx && x <= r.hx)
+			{
+				auto y = splitCoordinates.ys[i];
+				if (y >= r.ly)
+				{
+					return i;
+				}
+			}
+		}
+
+		auto ys_ptr = &splitCoordinates.ys[0];
+		auto xs_ptr = &splitCoordinates.xs[0];
+		auto rly = _mm_set1_ps(r.ly);
+		auto rlx = _mm_set1_ps(r.lx);
+		auto rhx = _mm_set1_ps(r.hx);
+		for (; i < count - 4; i += 4)
+		{
+			auto xs = _mm_load_ps(xs_ptr + i);
+			auto rlx_check = _mm_cmpge_ps(xs, rlx);
+			auto rhx_check = _mm_cmple_ps(xs, rhx);
+			auto mm_xs = _mm_movemask_ps(rlx_check) & _mm_movemask_ps(rhx_check);
+			if (!mm_xs)
+				continue;
+
+			auto ys = _mm_load_ps(ys_ptr + i);
+			auto rly_check = _mm_cmpge_ps(ys, rly);
+			auto mm_ys = _mm_movemask_ps(rly_check);
+			if (mm_ys & mm_xs)
+				break;
+
+		}
+
+		for (; i < count; ++i)
+		{
+			auto x = splitCoordinates.xs[i];
+			if (x >= r.lx && x <= r.hx)
+			{
+				auto y = splitCoordinates.ys[i];
+				if (y >= r.ly)
+				{
+					return i;
+				}
+			}
+		}
+
+		return count;
+	}
+
+	// done
+	static int get_next_idx_lxhxhy(const Ranks& points, const SplitCoordinates& splitCoordinates, Rect rect, int idx)
+	{
+		auto count = (int)points.size();
+
+		Rect r = rect;
+		auto i = idx;
+
+		for (; i < count && (i & 3); ++i)
+		{
+			auto x = splitCoordinates.xs[i];
+			if (x >= r.lx && x <= r.hx)
+			{
+				auto y = splitCoordinates.ys[i];
+				if (y <= r.hy)
+					return i;
+			}
+		}
+
+		auto ys_ptr = &splitCoordinates.ys[0];
+		auto xs_ptr = &splitCoordinates.xs[0];
+		auto rhy = _mm_set1_ps(r.hy);
+		auto rlx = _mm_set1_ps(r.lx);
+		auto rhx = _mm_set1_ps(r.hx);
+		for (; i < count - 4; i += 4)
+		{
+			auto xs = _mm_load_ps(xs_ptr + i);
+			auto rlx_check = _mm_cmpge_ps(xs, rlx);
+			auto rhx_check = _mm_cmple_ps(xs, rhx);
+			auto mm_xs = _mm_movemask_ps(rlx_check) & _mm_movemask_ps(rhx_check);
+			if (!mm_xs)
+				continue;
+
+			auto ys = _mm_load_ps(ys_ptr + i);
+			auto rhy_check = _mm_cmple_ps(ys, rhy);
+			auto mm_ys = _mm_movemask_ps(rhy_check);
+			if (mm_ys & mm_xs)
+				break;
+		}
+
+		for (; i < count; ++i)
+		{
+			auto x = splitCoordinates.xs[i];
+			if (x >= r.lx && x <= r.hx)
+			{
+				auto y = splitCoordinates.ys[i];
+				if (y <= r.hy)
+					return i;
+			}
+		}
+
+		return count;
+	}
+
+	static int get_next_idx_lxhx(const Ranks& points, const SplitCoordinates& splitCoordinates, Rect rect, int idx)
+	{
+		auto count = (int)points.size();
+
+		Rect r = rect;
+		auto i = idx;
+
+		for (; i < count && (i & 3); ++i)
+		{
+			auto x = splitCoordinates.xs[i];
+			if (x >= r.lx && x <= r.hx)
+				return i;
+		}
+
+		auto ptr = &splitCoordinates.xs[0];
+		auto rlx = _mm_set1_ps(r.lx);
+		auto rhx = _mm_set1_ps(r.hx);
+		for (; i < count - 4; i += 4)
+		{
+			auto xs = _mm_load_ps(ptr + i);
+			auto rlx_check = _mm_cmpge_ps(xs, rlx);
+			auto rhx_check = _mm_cmple_ps(xs, rhx);
+			if (_mm_movemask_ps(rlx_check) & _mm_movemask_ps(rhx_check))
+				break;
+		}
+
+		for (; i < count; ++i)
+		{
+			auto x = splitCoordinates.xs[i];
+			if (x >= r.lx && x <= r.hx)
+			{
+				return i;
+			}
+		}
+
+		return count;
+	}
+
+	// done
+	static int get_next_idx_lxlyhy(const Ranks& points, const SplitCoordinates& splitCoordinates, Rect rect, int idx)
+	{
+		auto count = (int)points.size();
+
+		Rect r = rect;
+		auto i = idx;
+
+		for (; i < count && (i & 3); ++i)
+		{
+			auto y = splitCoordinates.ys[i];
+			if (y >= r.ly && y <= r.hy)
+			{
+				auto x = splitCoordinates.xs[i];
+				if (x >= r.lx)
+					return i;
+			}
+		}
+
+		auto ys_ptr = &splitCoordinates.ys[0];
+		auto xs_ptr = &splitCoordinates.xs[0];
+		auto rly = _mm_set1_ps(r.ly);
+		auto rhy = _mm_set1_ps(r.hy);
+		auto rlx = _mm_set1_ps(r.lx);
+		for (; i < count - 4; i += 4)
+		{
+			auto ys = _mm_load_ps(ys_ptr + i);
+			auto rly_check = _mm_cmpge_ps(ys, rly);
+			auto rhy_check = _mm_cmple_ps(ys, rhy);
+			auto mm_ys = _mm_movemask_ps(rly_check) & _mm_movemask_ps(rhy_check);
+			if (!mm_ys)
+				continue;
+
+			auto xs = _mm_load_ps(xs_ptr + i);
+			auto rlx_check = _mm_cmpge_ps(xs, rlx);
+			auto mm_xs = _mm_movemask_ps(rlx_check);
+			if (mm_ys & mm_xs)
+				break;
+		}
+
+		for (; i < count; ++i)
+		{
+			auto y = splitCoordinates.ys[i];
+			if (y >= r.ly && y <= r.hy)
+			{
+				auto x = splitCoordinates.xs[i];
+				if (x >= r.lx)
+					return i;
+			}
+		}
+
+		return count;
+	}
+
+	static int get_next_idx_lxly(const Ranks& points, const SplitCoordinates& splitCoordinates, Rect rect, int idx)
+	{
+		auto count = (int)points.size();
+
+		Rect r = rect;
+		auto i = idx;
+
+		for (; i < count && (i & 3); ++i)
+		{
+			auto y = splitCoordinates.ys[i];
+			if (y >= r.ly)
+			{
+				auto x = splitCoordinates.xs[i];
+				if (x >= r.lx)
+					return i;
+			}
+		}
+
+		auto ys_ptr = &splitCoordinates.ys[0];
+		auto xs_ptr = &splitCoordinates.xs[0];
+		auto rly = _mm_set1_ps(r.ly);
+		auto rlx = _mm_set1_ps(r.lx);
+		for (; i < count - 4; i += 4)
+		{
+			auto ys = _mm_load_ps(ys_ptr + i);
+			auto rly_check = _mm_cmpge_ps(ys, rly);
+			auto mm_ys = _mm_movemask_ps(rly_check);
+			if (!mm_ys)
+				continue;
+
+			auto xs = _mm_load_ps(xs_ptr + i);
+			auto rlx_check = _mm_cmpge_ps(xs, rlx);
+			auto mm_xs = _mm_movemask_ps(rlx_check);
+			if (mm_ys & mm_xs)
+				break;
+		}
+
+		for (; i < count; ++i)
+		{
+			auto y = splitCoordinates.ys[i];
+			if (y >= r.ly)
+			{
+				auto x = splitCoordinates.xs[i];
+				if (x >= r.lx)
+					return i;
+			}
+		}
+
+		return count;
+	}
+
+	static int get_next_idx_lxhy(const Ranks& points, const SplitCoordinates& splitCoordinates, Rect rect, int idx)
+	{
+		auto count = (int)points.size();
+
+		Rect r = rect;
+		auto i = idx;
+
+		for (; i < count && (i & 3); ++i)
+		{
+			auto y = splitCoordinates.ys[i];
+			if (y <= r.hy)
+			{
+				auto x = splitCoordinates.xs[i];
+				if (x >= r.lx)
+					return i;
+			}
+		}
+
+		auto ys_ptr = &splitCoordinates.ys[0];
+		auto xs_ptr = &splitCoordinates.xs[0];
+		auto rhy = _mm_set1_ps(r.hy);
+		auto rlx = _mm_set1_ps(r.lx);
+		for (; i < count - 4; i += 4)
+		{
+			auto ys = _mm_load_ps(ys_ptr + i);
+			auto rhy_check = _mm_cmple_ps(ys, rhy);
+			auto mm_ys = _mm_movemask_ps(rhy_check);
+			if (!mm_ys)
+				continue;
+
+			auto xs = _mm_load_ps(xs_ptr + i);
+			auto rlx_check = _mm_cmpge_ps(xs, rlx);
+			auto mm_xs = _mm_movemask_ps(rlx_check);
+			if (mm_ys & mm_xs)
+				break;
+		}
+
+		for (; i < count; ++i)
+		{
+			auto y = splitCoordinates.ys[i];
+			if (y <= r.hy)
+			{
+				auto x = splitCoordinates.xs[i];
+				if (x >= r.lx)
+					return i;
+			}
+		}
+
+		return count;
+	}
+
+	static int get_next_idx_lx(const Ranks& points, const SplitCoordinates& splitCoordinates, Rect rect, int idx)
+	{
+		auto count = (int)points.size();
+
+		Rect r = rect;
+		auto i = idx;
+
+		for (; i < count && (i & 3); ++i)
+		{
+			auto x = splitCoordinates.xs[i];
+			if (x >= r.lx)
+				return i;
+		}
+
+		auto xs_ptr = &splitCoordinates.xs[0];
+		auto rlx = _mm_set1_ps(r.lx);
+		for (; i < count - 4; i += 4)
+		{
+			auto xs = _mm_load_ps(xs_ptr + i);
+			auto rlx_check = _mm_cmpge_ps(xs, rlx);
+			auto mm_xs = _mm_movemask_ps(rlx_check);
+			if (mm_xs)
+				break;
+		}
+
+		for (; i < count; ++i)
+		{
+			auto x = splitCoordinates.xs[i];
+			if (x >= r.lx)
+				return i;
+		}
+
+		return count;
+	}
+
+	static int get_next_idx_hxlyhy(const Ranks& points, const SplitCoordinates& splitCoordinates, Rect rect, int idx)
+	{
+		auto count = (int)points.size();
+
+		Rect r = rect;
+		auto i = idx;
+
+		for (; i < count && (i & 3); ++i)
+		{
+			auto y = splitCoordinates.ys[i];
+			if (y >= r.ly && y <= r.hy)
+			{
+				auto x = splitCoordinates.xs[i];
+				if (x <= r.hx)
+					return i;
+			}
+		}
+
+		auto ys_ptr = &splitCoordinates.ys[0];
+		auto xs_ptr = &splitCoordinates.xs[0];
+		auto rly = _mm_set1_ps(r.ly);
+		auto rhy = _mm_set1_ps(r.hy);
+		auto rhx = _mm_set1_ps(r.hx);
+		for (; i < count - 4; i += 4)
+		{
+			auto ys = _mm_load_ps(ys_ptr + i);
+			auto rly_check = _mm_cmpge_ps(ys, rly);
+			auto rhy_check = _mm_cmple_ps(ys, rhy);
+			auto mm_ys = _mm_movemask_ps(rly_check) & _mm_movemask_ps(rhy_check);
+			if (!mm_ys)
+				continue;
+
+			auto xs = _mm_load_ps(xs_ptr + i);
+			auto rhx_check = _mm_cmple_ps(xs, rhx);
+			auto mm_xs = _mm_movemask_ps(rhx_check);
+			if (mm_ys & mm_xs)
+				break;
+		}
+
+		for (; i < count; ++i)
+		{
+			auto y = splitCoordinates.ys[i];
+			if (y >= r.ly && y <= r.hy)
+			{
+				auto x = splitCoordinates.xs[i];
+				if (x <= r.hx)
+					return i;
+			}
+		}
+
+		return count;
+	}
+
+	static int get_next_idx_hxly(const Ranks& points, const SplitCoordinates& splitCoordinates, Rect rect, int idx)
+	{
+		auto count = (int)points.size();
+
+		Rect r = rect;
+		auto i = idx;
+
+		for (; i < count && (i & 3); ++i)
+		{
+			auto y = splitCoordinates.ys[i];
+			if (y >= r.ly)
+			{
+				auto x = splitCoordinates.xs[i];
+				if (x <= r.hx)
+					return i;
+			}
+		}
+
+		auto ys_ptr = &splitCoordinates.ys[0];
+		auto xs_ptr = &splitCoordinates.xs[0];
+		auto rly = _mm_set1_ps(r.ly);
+		auto rhx = _mm_set1_ps(r.hx);
+		for (; i < count - 4; i += 4)
+		{
+			auto ys = _mm_load_ps(ys_ptr + i);
+			auto rly_check = _mm_cmpge_ps(ys, rly);
+			auto mm_ys = _mm_movemask_ps(rly_check);
+			if (!mm_ys)
+				continue;
+
+			auto xs = _mm_load_ps(xs_ptr + i);
+			auto rhx_check = _mm_cmple_ps(xs, rhx);
+			auto mm_xs = _mm_movemask_ps(rhx_check);
+			if (mm_ys & mm_xs)
+				break;
+		}
+
+		for (; i < count; ++i)
+		{
+			auto y = splitCoordinates.ys[i];
+			if (y >= r.ly)
+			{
+				auto x = splitCoordinates.xs[i];
+				if (x <= r.hx)
+					return i;
+			}
+		}
+
+		return count;
+	}
+
+	static int get_next_idx_hxhy(const Ranks& points, const SplitCoordinates& splitCoordinates, Rect rect, int idx)
+	{
+		auto count = (int)points.size();
+
+		Rect r = rect;
+		auto i = idx;
+
+		for (; i < count && (i & 3); ++i)
+		{
+			auto y = splitCoordinates.ys[i];
+			if (y <= r.hy)
+			{
+				auto x = splitCoordinates.xs[i];
+				if (x <= r.hx)
+					return i;
+			}
+		}
+
+		auto ys_ptr = &splitCoordinates.ys[0];
+		auto xs_ptr = &splitCoordinates.xs[0];
+		auto rhy = _mm_set1_ps(r.hy);
+		auto rhx = _mm_set1_ps(r.hx);
+		for (; i < count - 4; i += 4)
+		{
+			auto ys = _mm_load_ps(ys_ptr + i);
+			auto rhy_check = _mm_cmple_ps(ys, rhy);
+			auto mm_ys = _mm_movemask_ps(rhy_check);
+			if (!mm_ys)
+				continue;
+
+			auto xs = _mm_load_ps(xs_ptr + i);
+			auto rhx_check = _mm_cmple_ps(xs, rhx);
+			auto mm_xs = _mm_movemask_ps(rhx_check);
+			if (mm_ys & mm_xs)
+				break;
+		}
+
+		for (; i < count; ++i)
+		{
+			auto y = splitCoordinates.ys[i];
+			if (y <= r.hy)
+			{
+				auto x = splitCoordinates.xs[i];
+				if (x <= r.hx)
+					return i;
+			}
+		}
+
+		return count;
+	}
+
+	static int get_next_idx_hx(const Ranks& points, const SplitCoordinates& splitCoordinates, Rect rect, int idx)
+	{
+		auto count = (int)points.size();
+
+		Rect r = rect;
+		auto i = idx;
+
+		for (; i < count && (i & 3); ++i)
+		{
+			auto x = splitCoordinates.xs[i];
+			if (x <= r.hx)
+				return i;
+		}
+
+		auto xs_ptr = &splitCoordinates.xs[0];
+		auto rhx = _mm_set1_ps(r.hx);
+		for (; i < count - 4; i += 4)
+		{
+			auto xs = _mm_load_ps(xs_ptr + i);
+			auto rhx_check = _mm_cmple_ps(xs, rhx);
+			auto mm_xs = _mm_movemask_ps(rhx_check);
+			if (mm_xs)
+				break;
+		}
+
+		for (; i < count; ++i)
+		{
+			auto x = splitCoordinates.xs[i];
+			if (x <= r.hx)
+				return i;
+		}
+
+		return count;
+	}
+
+	static int get_next_idx_lyhy(const Ranks& points, const SplitCoordinates& splitCoordinates, Rect rect, int idx)
+	{
+		auto count = (int)points.size();
+
+		Rect r = rect;
+		auto i = idx;
+
+		for (; i < count && (i & 3); ++i)
+		{
+			auto y = splitCoordinates.ys[i];
+			if (y >= r.ly && y <= r.hy)
+				return i;
+		}
+
+		auto ptr = &splitCoordinates.ys[0];
+		auto rly = _mm_set1_ps(r.ly);
+		auto rhy = _mm_set1_ps(r.hy);
+		for (; i < count-4; i+=4)
+		{
+			auto ys = _mm_load_ps(ptr + i);
+			auto rly_check = _mm_cmpge_ps(ys, rly);
+			auto rhy_check = _mm_cmple_ps(ys, rhy);
+			if (_mm_movemask_ps(rly_check) & _mm_movemask_ps(rhy_check))
+				break;
+		}
+
+		for (; i < count; ++i)
+		{
+			auto y = splitCoordinates.ys[i];
+			if (y >= r.ly && y <= r.hy)
+			{
+				return i;
+			}
+		}
+
+		return count;
+	}
+
+	static int get_next_idx_ly(const Ranks& points, const SplitCoordinates& splitCoordinates, Rect rect, int idx)
+	{
+		auto count = (int)points.size();
+
+		Rect r = rect;
+		auto i = idx;
+
+		for (; i < count && (i & 3); ++i)
+		{
+			auto y = splitCoordinates.ys[i];
+			if (y >= r.ly)
+				return i;
+		}
+
+		auto ptr = &splitCoordinates.ys[0];
+		auto rly = _mm_set1_ps(r.ly);
+		for (; i < count - 4; i += 4)
+		{
+			auto ys = _mm_load_ps(ptr + i);
+			auto rly_check = _mm_cmpge_ps(ys, rly);
+			if (_mm_movemask_ps(rly_check))
+				break;
+		}
+
+		for (; i < count; ++i)
+		{
+			auto y = splitCoordinates.ys[i];
+			if (y >= r.ly)
+			{
+				return i;
+			}
+		}
+
+		return count;
+	}
+
+	static int get_next_idx_hy(const Ranks& points, const SplitCoordinates& splitCoordinates, Rect rect, int idx)
+	{
+		auto count = (int)points.size();
+
+		Rect r = rect;
+		auto i = idx;
+
+		for (; i < count && (i & 3); ++i)
+		{
+			auto y = splitCoordinates.ys[i];
+			if (y <= r.hy)
+				return i;
+		}
+
+		auto ptr = &splitCoordinates.ys[0];
+		auto rhy = _mm_set1_ps(r.hy);
+		for (; i < count - 4; i += 4)
+		{
+			auto ys = _mm_load_ps(ptr + i);
+			auto rhy_check = _mm_cmple_ps(ys, rhy);
+			if (_mm_movemask_ps(rhy_check))
+				break;
+		}
+
+		for (; i < count; ++i)
+		{
+			auto y = splitCoordinates.ys[i];
+			if (y <= r.hy)
+			{
+				return i;
+			}
+		}
+
+		return count;
+	}
+
+	static int get_next_idx_(const Ranks& points, const SplitCoordinates& splitCoordinates, Rect rect, int idx)
+	{
+		return idx;
+	}
+
+public:
+	typedef int(*FunctionDefinition)(const Ranks& points, const SplitCoordinates& splitCoordinates, Rect rect, int idx);
+
+	static FunctionDefinition get_next_idx(bool check_lx, bool check_hx, bool check_ly, bool check_hy)
+	{
+		if (check_lx)
+		{
+			if (check_hx)
+			{
+				if (check_ly)
+				{
+					if (check_hy)
+						return get_next_idx_lxhxlyhy;
+					else
+						return get_next_idx_lxhxly;
+				}
+				else
+				{
+					if (check_hy)
+						return get_next_idx_lxhxhy;
+					else
+						return get_next_idx_lxhx;
+				}
+			}
+			else
+			{
+				if (check_ly)
+				{
+					if (check_hy)
+						return get_next_idx_lxlyhy;
+					else
+						return get_next_idx_lxly;
+				}
+				else
+				{
+					if (check_hy)
+						return get_next_idx_lxhy;
+					else
+						return get_next_idx_lx;
+				}
+			}
+		}
+		else
+		{
+			if (check_hx)
+			{
+				if (check_ly)
+				{
+					if (check_hy)
+						return get_next_idx_hxlyhy;
+					else
+						return get_next_idx_hxly;
+				}
+				else
+				{
+					if (check_hy)
+						return get_next_idx_hxhy;
+					else
+						return get_next_idx_hx;
+				}
+			}
+			else
+			{
+				if (check_ly)
+				{
+					if (check_hy)
+						return get_next_idx_lyhy;
+					else
+						return get_next_idx_ly;
+				}
+				else
+				{
+					if (check_hy)
+						return get_next_idx_hy;
+					else
+						return get_next_idx_;
+				}
+			}
+		}
+	}
+
+};
+
+```
