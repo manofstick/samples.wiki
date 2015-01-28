@@ -1,3 +1,4 @@
+```
 #include "../../point_search.h"
 
 #include <iostream>
@@ -2012,3 +2013,4 @@ extern "C" __declspec(dllexport) SearchContext* __stdcall destroy(SearchContext*
 	delete sc;
 	return nullptr;
 }
+```
